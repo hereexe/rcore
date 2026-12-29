@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { resolve, join } from "node:path";
 import { inspect, report } from "../dist/engine.js";
+import { extractVerdict } from "../dist/runner.js";
 import { DatabaseSync } from "node:sqlite";
 
 const cli = resolve("dist/cli.js");
@@ -336,4 +337,66 @@ test("interrupted attempt blocks duplicate dispatch", () => {
   assert.equal(p.status().phase, "blocked");
   p.bad("precheck");
   assert.equal(p.read("tmp/events").trim().split("\n").length, 1);
+});
+
+test("extractVerdict strips prepended progress lines for all roles without masking missing markers", () => {
+  const longChatter = "Waiting for cargo test...\n".repeat(400);
+  assert.equal(
+    extractVerdict(longChatter + "DONE\n- summary", "work"),
+    "DONE\n- summary",
+  );
+  assert.equal(
+    extractVerdict("Running checks...\nBLOCKED\nMissing fixture", "work"),
+    "BLOCKED\nMissing fixture",
+  );
+  assert.equal(
+    extractVerdict("Inspecting diff...\nAPPROVE", "review"),
+    "APPROVE",
+  );
+  assert.equal(
+    extractVerdict("Inspecting diff...\nCHANGES\nFix null check", "review"),
+    "CHANGES\nFix null check",
+  );
+  assert.equal(extractVerdict("Thinking...\nNONE", "reflect"), "NONE");
+  // Well-formed responses starting with a marker stay intact
+  assert.equal(
+    extractVerdict("DONE\nfirst\nDONE\nsecond", "work"),
+    "DONE\nfirst\nDONE\nsecond",
+  );
+  // Missing standalone marker is NOT silently rewritten
+  assert.equal(
+    extractVerdict("The task is DONE in prose", "work"),
+    "The task is DONE in prose",
+  );
+  assert.equal(
+    extractVerdict("Error: runner crashed", "work"),
+    "Error: runner crashed",
+  );
+});
+
+test("runner with prepended progress chatter before DONE and APPROVE reaches checkpoint", () => {
+  const p = ready();
+  p.write(
+    "worker.mjs",
+    `
+    import fs from 'node:fs';
+    const role=process.env.RCORE_ROLE;
+    const chatter='Waiting for cargo test...\\n'.repeat(300);
+    if(role==='work'){
+      fs.mkdirSync('src',{recursive:true});
+      fs.appendFileSync('src/item.txt','ok\\n');
+      console.log(JSON.stringify({message:chatter+'DONE\\nclean-handoff',usage:{input_tokens:10,output_tokens:5}}));
+    }else if(role==='review'){
+      console.log(JSON.stringify({message:'Checking diff...\\nAPPROVE',usage:{input_tokens:10,output_tokens:5}}));
+    }else{
+      console.log(JSON.stringify({message:'Summarizing...\\nNONE',usage:{input_tokens:10,output_tokens:5}}));
+    }
+  `,
+  );
+  p.git("add", "worker.mjs");
+  p.git("commit", "-m", "worker with progress chatter");
+  p.run("start", "E01");
+  const s = p.status();
+  assert.equal(s.phase, "checkpoint");
+  assert.equal(s.handoff, "DONE\nclean-handoff");
 });
