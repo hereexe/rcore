@@ -26,6 +26,7 @@ if (argv[0] === "--cwd") {
 const [verb, ...args] = argv;
 const help = `rcore · Checkpoint CLI
   init [--dry-run] [--idea FILE]   подготовить проект
+  prompt                           промпт Orca с путём к текущему проекту
   skill NAME                       start | work | handoff | review | reflect | improve-harness | orca
   doctor [E01 ...]                 проверить конфигурацию и карту
   start E01 [E02 ...]              запустить согласованный план
@@ -76,6 +77,30 @@ async function main() {
   }
   if (verb === "skill") {
     console.log(skill(args[0] ?? "start"));
+    return;
+  }
+  if (verb === "prompt") {
+    const win = process.platform === "win32";
+    const quote = (s: string) =>
+      "'" + s.replaceAll("'", win ? "''" : "'\\''") + "'";
+    const cli =
+      (win ? "& " : "") +
+      quote(process.execPath) +
+      " " +
+      quote(process.argv[1]) +
+      " --cwd " +
+      quote(process.cwd());
+    console.log("Проект закреплён за " + process.cwd());
+    console.log(
+      "Команда rcore ниже означает вызов в " +
+        (win ? "PowerShell" : "sh") +
+        ":\n" +
+        cli,
+    );
+    console.log(
+      "При несовпадении каталога остановись. До согласования допускаются осмотр и init --dry-run.\n",
+    );
+    console.log(skill("orca").replace(/^---[\s\S]*?\n---\s*/, ""));
     return;
   }
   if (verb === "init") {

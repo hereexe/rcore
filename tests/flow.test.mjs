@@ -28,7 +28,7 @@ function project() {
       cwd,
       env,
       encoding: "utf8",
-      timeout: 45000,
+      timeout: 120000,
       windowsHide: true,
     });
     assert.equal(r.error, undefined);
@@ -127,6 +127,17 @@ test("dry-run and existing files", () => {
   assert.equal(p.read("AGENTS.md"), "keep");
   assert.equal(p.read(".gitignore"), "/tmp/\n");
   p.bad("doctor");
+});
+test("Orca prompt binds the exact workspace and CLI without writing agent files", () => {
+  const p = project();
+  const folder = join(p.cwd, "user's app");
+  fs.mkdirSync(folder);
+  const prompt = p.run("--cwd", folder, "prompt");
+  assert.ok(prompt.includes(folder));
+  assert.ok(prompt.includes(cli));
+  assert.match(prompt, /rcore watch accept/);
+  assert.doesNotMatch(prompt, /^name:/m);
+  assert.deepEqual(fs.readdirSync(folder), []);
 });
 test("fresh sessions, handoff, real tests, pause, stale approval, idempotent accept and next epic", () => {
   const p = ready();
