@@ -1,6 +1,48 @@
-# Один персональный бот Orca для rcore
+# Настройка ботов и мониторинга Orca для rcore
 
 [Установка](../README.md) · [Полный промпт](../skills/orca/SKILL.md) · [Официальная инструкция](https://orca.dev/docs/bots)
+
+## Быстрый сценарий (всё в одном репозитории rcore)
+
+Если `rcore` подключён глобально (`npm link` из каталога инструмента), подключение нового или существующего проекта занимает две команды:
+
+```powershell
+cd D:\Projects\MyApp
+rcore init
+rcore bots
+```
+
+1. `rcore init` создаёт `.rcore/config.json`, `docs/rcore.md`, правила `docs/rules/`, автоматически регистрирует проект в встроенном мониторе `rcore hub` (`tmp/hub/projects.json` внутри каталога `rcore`) и обновляет привязки в `RCoreHub/SOUL.md`, если `RCoreHub` уже создан в Orca.
+2. `rcore bots` проверяет наличие бота `RCore-<id>` в `~/.orca/bots/`:
+   - если бот уже создан в Orca — автоматически записывает ему актуальный `SOUL.md` с путями проекта и правилами группы `RCore Development`;
+   - если бота ещё нет — выводит короткую памятку из 5 пунктов, как создать его в интерфейсе Orca, после чего повторный `rcore bots` (или `rcore bots sync`) сам заполнит `SOUL.md`.
+
+### Встроенный монитор `rcore hub`
+
+```powershell
+rcore hub list              # список зарегистрированных проектов
+rcore hub status            # read-only сводка по SQLite всех проектов
+rcore hub precheck          # код 0 при новом событии, 1 — нет событий, 2 — ошибка
+rcore hub seen EVENT        # отметить уведомление доставленным
+rcore hub prompt group      # сгенерировать инструкцию диспетчера RCoreHub
+```
+
+Для уведомлений в Orca без лишнего расхода токенов используется одно расписание на боте `RCoreHub` с `--precheck`:
+
+```powershell
+orca automations create `
+  --name "rcore-hub-notify" `
+  --bot "RCoreHub" `
+  --runs-in chat `
+  --results-to chat `
+  --trigger "*/5 * * * *" `
+  --precheck "D:\Programs\NodeJS\App\node.exe D:\rcore\dist\cli.js hub precheck" `
+  --precheck-timeout 30 `
+  --prompt "Выполни rcore hub precheck. При коде 0 вызови rcore hub status. Покажи только new=true." `
+  --disabled --json
+```
+
+---
 
 ## 1. Проверь терминал того компьютера, где будет работать бот
 
