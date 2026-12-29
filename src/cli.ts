@@ -145,7 +145,7 @@ async function main() {
         if (synced.hubUpdated || synced.botsUpdated.length) {
           console.log(
             `Orca: SOUL.md обновлён (${[
-              synced.hubUpdated ? "RCoreHub" : "",
+              synced.hubUpdated ? "rcore-hub" : "",
               ...synced.botsUpdated,
             ]
               .filter(Boolean)

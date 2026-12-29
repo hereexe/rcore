@@ -88,32 +88,32 @@ test("rcore init --no-hub skips hub registration and --id overrides ID", () => {
   assert.equal(list[0].id, "custom-app");
 });
 
-test("rcore bots syncs SOUL.md for RCoreHub and project bot when folders exist, or prints checklist when missing", () => {
+test("rcore bots syncs SOUL.md for rcore-hub and project bot when folders exist, or prints checklist when missing", () => {
   const s = sandbox();
-  fs.mkdirSync(join(s.botsDir, "rcorehub"), { recursive: true });
+  fs.mkdirSync(join(s.botsDir, "rcore-hub"), { recursive: true });
 
   s.run(s.appDir, ["init", "--id", "shop"]);
   const hubSoul1 = fs.readFileSync(
-    join(s.botsDir, "rcorehub", "SOUL.md"),
+    join(s.botsDir, "rcore-hub", "SOUL.md"),
     "utf8",
   );
-  assert.match(hubSoul1, /shop → RCore-shop/);
+  assert.match(hubSoul1, /shop → rcore-shop/);
 
   // Bot folder does not exist yet -> prints concise checklist
   const outMissing = s.run(s.appDir, ["bots"]).stdout;
-  assert.match(outMissing, /Бот RCore-shop ещё не создан в Orca/);
-  assert.match(outMissing, /Имя: RCore-shop/);
+  assert.match(outMissing, /Бот rcore-shop ещё не создан в Orca/);
+  assert.match(outMissing, /Имя: rcore-shop/);
 
   // Once Orca creates the bot folder, `rcore bots` writes its SOUL.md automatically
   fs.mkdirSync(join(s.botsDir, "rcore-shop"), { recursive: true });
   const outSynced = s.run(s.appDir, ["bots"]).stdout;
-  assert.match(outSynced, /RCore-shop: SOUL\.md синхронизирован автоматически/);
+  assert.match(outSynced, /rcore-shop: SOUL\.md синхронизирован автоматически/);
 
   const botSoul = fs.readFileSync(
     join(s.botsDir, "rcore-shop", "SOUL.md"),
     "utf8",
   );
-  assert.match(botSoul, /# RCore-shop/);
+  assert.match(botSoul, /# rcore-shop/);
   assert.ok(botSoul.includes(fs.realpathSync(s.appDir)));
   assert.match(botSoul, /Твой единственный проект — shop/);
 
