@@ -12,10 +12,14 @@ import {
   checkTmp,
   current,
   local,
+  home,
 } from "./project.js";
 import { Store, alive } from "./store.js";
 import { begin, drive, demo } from "./engine.js";
 import { snapshot } from "./git.js";
+import { registerProject, runHub } from "./hub.js";
+import { buildProjectPrompt, runBots, syncOrcaBots } from "./bots.js";
+import { join, relative, isAbsolute } from "node:path";
 
 const argv = process.argv.slice(2);
 if (argv[0] === "--cwd") {
@@ -24,7 +28,9 @@ if (argv[0] === "--cwd") {
 }
 const [verb, ...args] = argv;
 const help = `rcore · Checkpoint CLI
-  init [--dry-run] [--idea FILE] [--node-reporter]   подготовить проект
+  init [--dry-run] [--idea FILE] [--node-reporter] [--id ID] [--no-hub]   подготовить проект и подключить к hub
+  bots [ID | sync | status]        настроить или синхронизировать ботов Orca
+  hub <add|remove|list|status|precheck|seen|prompt>   монитор всех проектов
   prompt                           промпт Orca с путём к текущему проекту
   skill NAME                       start | work | handoff | review | reflect | improve-harness | orca
   doctor [E01 ...]                 проверить конфигурацию и карту
@@ -78,28 +84,16 @@ async function main() {
     console.log(skill(args[0] ?? "start"));
     return;
   }
+  if (verb === "hub") {
+    runHub(args);
+    return;
+  }
+  if (verb === "bots") {
+    runBots(args);
+    return;
+  }
   if (verb === "prompt") {
-    const win = process.platform === "win32";
-    const quote = (s: string) =>
-      "'" + s.replaceAll("'", win ? "''" : "'\\''") + "'";
-    const cli =
-      (win ? "& " : "") +
-      quote(process.execPath) +
-      " " +
-      quote(process.argv[1]) +
-      " --cwd " +
-      quote(process.cwd());
-    console.log("Проект закреплён за " + process.cwd());
-    console.log(
-      "Команда rcore ниже означает вызов в " +
-        (win ? "PowerShell" : "sh") +
-        ":\n" +
-        cli,
-    );
-    console.log(
-      "При несовпадении каталога остановись. До согласования допускаются осмотр и init --dry-run.\n",
-    );
-    console.log(skill("orca").replace(/^---[\s\S]*?\n---\s*/, ""));
+    console.log(buildProjectPrompt(process.cwd()));
     return;
   }
   if (verb === "init") {
@@ -108,21 +102,64 @@ async function main() {
       i === -1 || (args[i + 1] && !args[i + 1].startsWith("--")),
       "Укажите файл идеи",
     );
+    const idIdx = args.indexOf("--id");
+    ensure(
+      idIdx === -1 || (args[idIdx + 1] && !args[idIdx + 1].startsWith("--")),
+      "Укажите короткий ID проекта",
+    );
     ensure(
       args.every(
         (v, n) =>
           v === "--dry-run" ||
           v === "--node-reporter" ||
+          v === "--no-hub" ||
           v === "--idea" ||
-          (i >= 0 && n === i + 1),
+          v === "--id" ||
+          (i >= 0 && n === i + 1) ||
+          (idIdx >= 0 && n === idIdx + 1),
       ),
       "Проверьте параметры init",
     );
-    return init(
-      args.includes("--dry-run"),
+    const dry = args.includes("--dry-run");
+    init(
+      dry,
       i < 0 ? undefined : args[i + 1],
       args.includes("--node-reporter"),
     );
+    if (!dry && !args.includes("--no-hub")) {
+      const relTmp = relative(join(home, "tmp"), process.cwd());
+      const insideOwnTmp =
+        !relTmp.startsWith("..") && !isAbsolute(relTmp) && relTmp !== "";
+      if (!insideOwnTmp || process.env.RCORE_HUB_DIR) {
+        const reg = registerProject(
+          process.cwd(),
+          idIdx < 0 ? undefined : args[idIdx + 1],
+          false,
+        );
+        const synced = syncOrcaBots(reg.id);
+        console.log(
+          reg.added
+            ? `Hub: проект зарегистрирован как "${reg.id}".`
+            : `Hub: проект уже зарегистрирован как "${reg.id}".`,
+        );
+        if (synced.hubUpdated || synced.botsUpdated.length) {
+          console.log(
+            `Orca: SOUL.md обновлён (${[
+              synced.hubUpdated ? "rcore-hub" : "",
+              ...synced.botsUpdated,
+            ]
+              .filter(Boolean)
+              .join(", ")}).`,
+          );
+        }
+        if (synced.botsMissing.length) {
+          console.log(
+            `Orca: для настройки бота ${synced.botsMissing[0]} выполните: rcore bots`,
+          );
+        }
+      }
+    }
+    return;
   }
   if (verb === "watch") return watch();
   const commonDir = root();
