@@ -1,12 +1,59 @@
-import { command, git, ensure, head, current, clean } from "./project.js";
+import { command, git, ensure, current, clean, local } from "./project.js";
 import type { State } from "./types.js";
 const gh = (...args: string[]) => command("gh", ...args);
 const api = (...args: string[]) => JSON.parse(gh("api", ...args));
-export function unchanged(s: State) {
+// One consistent branch, commit and worktree snapshot per external boundary.
+// Never reuse it across worker, test or Git operations.
+export function snapshot(
+  expected?: Pick<State, "head" | "branch">,
+  allowChanges = false,
+) {
+  local("tmp");
+  const rows = git(
+    "status",
+    "--porcelain=v2",
+    "--branch",
+    "--no-ahead-behind",
+    "--no-renames",
+    "--untracked-files=all",
+    "-z",
+  )
+    .split("\0")
+    .filter(Boolean);
+  const head = rows
+    .find((x) => x.startsWith("# branch.oid "))
+    ?.slice("# branch.oid ".length);
+  const branch = rows
+    .find((x) => x.startsWith("# branch.head "))
+    ?.slice("# branch.head ".length);
   ensure(
-    head() === s.head && current() === s.branch,
-    "Ветка или HEAD изменились вне rcore",
+    head && branch && head !== "(initial)" && branch !== "(detached)",
+    "Нужны ветка и первый коммит.",
   );
+  if (expected)
+    ensure(
+      head === expected.head && branch === expected.branch,
+      "Ветка или HEAD изменились вне rcore",
+    );
+  const paths: string[] = [];
+  for (const row of rows) {
+    if (row.startsWith("# ")) continue;
+    ensure(
+      allowChanges,
+      "Сначала проверьте и зафиксируйте локальные изменения.",
+    );
+    if (row.startsWith("? ")) paths.push(row.slice(2));
+    else {
+      // Format 1 has eight space-delimited fields before the raw pathname.
+      const path = /^1 (?:[^ ]+ ){7}([\s\S]+)$/.exec(row)?.[1];
+      ensure(
+        path,
+        "Конфликт или неизвестный статус Git. Проверьте git status.",
+      );
+      paths.push(path);
+    }
+  }
+  return { head, branch, paths: [...new Set(paths)] };
 }
 export function remote(base: string) {
   const sha = git(
@@ -100,7 +147,7 @@ export function merge(s: State) {
     "Версия PR изменилась. Слияние заблокировано.",
   );
   if (!info.merged) {
-    unchanged(s);
+    snapshot(s);
     ensure(
       info.state === "open" &&
         !info.draft &&
@@ -157,7 +204,7 @@ export function merge(s: State) {
   git("merge-base", "--is-ancestor", done.merge_commit_sha, "FETCH_HEAD");
   git("merge-base", "--is-ancestor", base, "FETCH_HEAD");
   if (current() !== base) {
-    unchanged(s);
+    snapshot(s);
     git("switch", base);
   }
   git("merge", "--ff-only", "FETCH_HEAD");

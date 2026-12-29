@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { resolve, join } from "node:path";
 import type { State } from "./types.js";
-import { git, ensure } from "./project.js";
+import { ensure } from "./project.js";
 
 export function alive(pid: number) {
   try {
@@ -14,8 +14,8 @@ export function alive(pid: number) {
 }
 export class Store {
   db: DatabaseSync;
-  constructor() {
-    const dir = resolve(git("rev-parse", "--git-common-dir"), "rcore");
+  constructor(commonDir: string) {
+    const dir = resolve(commonDir, "rcore");
     mkdirSync(dir, { recursive: true });
     this.db = new DatabaseSync(join(dir, "state.sqlite"));
     this.db.exec(`PRAGMA busy_timeout=3000;

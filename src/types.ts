@@ -1,5 +1,11 @@
 export type Cmd = string[];
-export type Check = { name: string; cmd: Cmd; tests?: boolean };
+export type Check = {
+  name: string;
+  cmd: Cmd;
+  tests?: boolean;
+  parallelGroup?: string;
+  reuseOnIntegration?: boolean;
+};
 export type Config = {
   runner: "codex" | Cmd;
   checks: Check[];

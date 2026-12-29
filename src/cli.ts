@@ -11,12 +11,11 @@ import {
   ensure,
   checkTmp,
   current,
-  clean,
   local,
 } from "./project.js";
 import { Store, alive } from "./store.js";
 import { begin, drive, demo } from "./engine.js";
-import { unchanged } from "./git.js";
+import { snapshot } from "./git.js";
 
 const argv = process.argv.slice(2);
 if (argv[0] === "--cwd") {
@@ -125,7 +124,8 @@ async function main() {
       args.includes("--node-reporter"),
     );
   }
-  root();
+  if (verb === "watch") return watch();
+  const commonDir = root();
   if (verb === "doctor") {
     checkTmp();
     const c = config();
@@ -141,8 +141,7 @@ async function main() {
     );
     return;
   }
-  if (verb === "watch") return watch();
-  const db = new Store();
+  const db = new Store(commonDir);
   if (verb === "export") {
     const id = args[0];
     ensure(/^E[0-9]+$/.test(id), "Укажите ID эпика");
@@ -249,8 +248,7 @@ async function main() {
         return;
       if (verb === "accept" || verb === "changes" || verb === "demo") {
         ensure(s.phase === "checkpoint", "Нет открытого checkpoint");
-        unchanged(s);
-        clean();
+        snapshot(s);
         if (verb === "demo") {
           await demo(s);
           db.save(s);
@@ -293,8 +291,7 @@ async function main() {
           !(s.previous === "verify" && s.fixes[s.epic.tasks[s.index]?.id] >= 2),
           "Лимит исправлений",
         );
-        unchanged(s);
-        clean();
+        snapshot(s);
         s.phase = s.previous;
         s.previous = undefined;
         s.reason = undefined;

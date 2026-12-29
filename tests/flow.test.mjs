@@ -150,6 +150,15 @@ test("dry-run and existing files", () => {
   p.run("init");
   p.run("init");
   assert.equal(p.read("AGENTS.md"), "keep");
+  assert.match(p.read("docs/rcore.md"), /rcore watch start/);
+  for (const name of ["workflow", "testing", "git", "frontend", "backend"])
+    assert.ok(p.read("docs/rules/" + name + ".md").length > 100);
+  p.write("docs/rules/backend.md", "custom");
+  p.write(".rcore/config.json", { custom: true });
+  p.run("init");
+  assert.equal(p.read("docs/rules/backend.md"), "custom");
+  assert.deepEqual(JSON.parse(p.read(".rcore/config.json")), { custom: true });
+  assert.ok(fs.statSync(join(p.cwd, "tmp")).isDirectory());
   assert.equal(p.read(".gitignore"), "/tmp/\n");
   p.bad("doctor");
 });
@@ -206,6 +215,62 @@ test("no third review after restarts", () => {
   assert.equal(s.phase, "blocked");
   p.bad("retry", s.head);
   assert.equal(p.read("tmp/events").match(/review/g).length, 2);
+});
+test("parallel checks wait for siblings and only opted-in results carry over to the immediate integration", () => {
+  const p = ready();
+  const c = JSON.parse(p.read(".rcore/config.json"));
+  p.write(
+    "pair.mjs",
+    `
+    import fs from "node:fs";
+    const [mine,peer]=process.argv.slice(2);
+    const prefix="tmp/"+process.env.RCORE_HEAD;
+    fs.writeFileSync(prefix+mine,"ready");
+    for(let i=0;i<100&&!fs.existsSync(prefix+peer);i++)await new Promise(r=>setTimeout(r,50));
+    if(!fs.existsSync(prefix+peer))process.exit(1);
+    fs.appendFileSync("tmp/count-"+mine,"x");
+  `,
+  );
+  c.checks.unshift(
+    ...["a", "b"].map((item, i) => ({
+      name: item,
+      cmd: ["node", "pair.mjs", item, i ? "a" : "b"],
+      parallelGroup: "fast",
+      reuseOnIntegration: !i,
+    })),
+  );
+  p.write(".rcore/config.json", c);
+  p.git("add", "pair.mjs", ".rcore/config.json");
+  p.git("commit", "-m", "enable parallel checks");
+  p.run("start", "E01");
+  const s = p.status();
+  assert.equal(s.phase, "checkpoint");
+  assert.equal(p.read("tmp/count-a"), "xx");
+  assert.equal(p.read("tmp/count-b"), "xxx");
+  assert.match(s.checks[0], /SHA/);
+  assert.match(s.checks[2], /passed=1/);
+});
+test("a worker cannot switch branches, even with identical HEAD", () => {
+  const p = ready();
+  p.write(
+    "worker.mjs",
+    `import {execFileSync} from "node:child_process";
+    execFileSync("git",["switch","-c","outside"]);
+    console.log(JSON.stringify({message:"DONE"}))`,
+  );
+  p.git("add", "worker.mjs");
+  p.git("commit", "-m", "branch change");
+  p.bad("start", "E01");
+  assert.equal(p.status().phase, "blocked");
+  assert.match(p.status().reason, /HEAD/);
+});
+test("a dirty worktree cannot be accepted", () => {
+  const p = ready();
+  p.run("start", "E01");
+  const { head } = p.status();
+  p.write("untracked file.txt", "unexpected");
+  p.bad("accept", head);
+  assert.equal(p.status().phase, "checkpoint");
 });
 test("reflect follows accepted review only", () => {
   const p = ready("once");

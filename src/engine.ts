@@ -5,11 +5,8 @@ import type { State, Config, Epic, Task } from "./types.js";
 import { emptyUsage } from "./types.js";
 import { Store } from "./store.js";
 import {
-  clean,
   ensure,
   git,
-  head,
-  current,
   checkTmp,
   read,
   local,
@@ -18,7 +15,7 @@ import {
   skill,
 } from "./project.js";
 import { agent, capacity, execute, launch } from "./runner.js";
-import { unchanged, publish, merge, remote, repo } from "./git.js";
+import { snapshot, publish, merge, remote, repo } from "./git.js";
 
 export function begin(
   db: Store,
@@ -26,18 +23,17 @@ export function begin(
   queue: Epic[],
   continuing = false,
 ) {
-  clean();
+  const { head: base, branch: currentBranch } = snapshot();
   checkTmp();
   const [epic, ...rest] = queue;
   const branch = config.git.prefix + epic.id;
   for (const item of queue)
     ensure(!db.get("usage:" + item.id), "Повторный ID эпика. Выберите новый.");
   ensure(
-    current() === config.git.base ||
+    currentBranch === config.git.base ||
       (continuing && config.git.mode === "local"),
     "Переключитесь на " + config.git.base,
   );
-  const base = head();
   if (config.git.mode === "github")
     ensure(remote(config.git.base) === base, "Обновите локальную базу");
   git("switch", "-c", branch);
@@ -100,20 +96,6 @@ export function inspect(paths: string[], task: Task, c: Config) {
     )
   );
 }
-function changed() {
-  return [
-    ...new Set(
-      ["diff", "ls-files"].flatMap((cmd) =>
-        (cmd === "diff"
-          ? git("diff", "--name-only", "--no-renames", "-z", "HEAD")
-          : git("ls-files", "--others", "--exclude-standard", "-z")
-        )
-          .split("\0")
-          .filter(Boolean),
-      ),
-    ),
-  ];
-}
 export function report(data: any) {
   const valid = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0;
   ensure(
@@ -126,34 +108,66 @@ export function report(data: any) {
   );
   return "passed=" + data.passed + " failed=0 skipped=0";
 }
-async function verify(s: State) {
-  clean();
-  checkTmp();
+async function verify(s: State, previous?: { head: string; checks: string[] }) {
   s.checks = [];
   const root = scratch(s.epic.id + "/checks/" + randomUUID());
-  for (const [i, x] of s.config.checks.entries()) {
+  const checks = s.config.checks;
+  async function runCheck(i: number) {
+    const x = checks[i];
+    if (
+      x.reuseOnIntegration &&
+      previous?.head === s.head &&
+      previous.checks[i]
+    ) {
+      return {
+        pass:
+          previous.checks[i] + " (повторно использован результат того же SHA)",
+      };
+    }
     const dir = join(root, String(i));
     fs.mkdirSync(dir);
     const file = join(dir, "report.json");
-    const start = Date.now();
     const code = await execute(x.cmd, dir, s.config.limits.timeoutSeconds, "", {
       RCORE_REPORT: file,
       RCORE_HEAD: s.head,
     });
-    s.usage.seconds += (Date.now() - start) / 1000;
-    unchanged(s);
-    clean();
     try {
       ensure(code === 0, "exit " + code);
       const result = x.tests ? report(JSON.parse(read(local(file)))) : "OK";
-      s.checks.push(x.name + " " + JSON.stringify(x.cmd) + " " + result);
+      return { pass: x.name + " " + JSON.stringify(x.cmd) + " " + result };
     } catch (e) {
-      return x.name + " " + String(e) + " | " + dir;
+      return { fail: x.name + " " + String(e) + " | " + dir };
     }
+  }
+  for (let i = 0; i < checks.length; ) {
+    const group = checks[i].parallelGroup;
+    const indices = [i++];
+    while (group && indices.length < 3 && checks[i]?.parallelGroup === group)
+      indices.push(i++);
+    const start = Date.now();
+    // Let all siblings settle before Git validation, retry or the next group.
+    const results = await Promise.allSettled(indices.map(runCheck));
+    s.usage.seconds += (Date.now() - start) / 1000;
+    snapshot(s);
+    const errors: string[] = [];
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+      if (result.value.fail) errors.push(result.value.fail);
+      else if (result.value.pass) s.checks.push(result.value.pass);
+    }
+    if (errors.length) return errors.join("\n");
   }
   return "";
 }
 function context(s: State, t: Task) {
+  const defaults = ["workflow", "testing"];
+  for (const area of ["frontend", "backend"]) {
+    if (t.paths.some((path) => path.split("/").includes(area)))
+      defaults.push(area);
+  }
+  const baseRules = defaults
+    .map((name) => "docs/rules/" + name + ".md")
+    .filter((file) => fs.existsSync(local(file)));
   const rules = Object.entries(s.config.rules)
     .filter(([path]) =>
       t.paths.some((p) => matches(p, path) || matches(path, p)),
@@ -163,7 +177,7 @@ function context(s: State, t: Task) {
     epic: s.epic.goal,
     task: t,
     head: s.head,
-    rules: [...new Set(rules)],
+    rules: [...new Set([...baseRules, ...rules])],
     checks: s.config.checks,
     handoff: s.handoff,
     feedback: s.feedback,
@@ -201,8 +215,7 @@ async function review(db: Store, s: State, t: Task | undefined) {
     "review",
     pretty({ subject: t ?? s.epic, from, to: s.head, checks: s.checks }),
   );
-  unchanged(s);
-  clean();
+  snapshot(s);
   s.notes.push(key + " review " + s.reviews[key] + " " + text.slice(0, 1000));
   if (text.split(/\r?\n/)[0] === "APPROVE") {
     if (!t) s.phase = "summary";
@@ -297,7 +310,11 @@ function show(s: State) {
   };
 }
 export async function drive(db: Store, s: State) {
+  // Only an immediate verify → integrate transition may reuse a result.
+  // No persisted cache, no reuse across reviews, restarts or other workers.
+  let verified: { head: string; checks: string[] } | undefined;
   try {
+    checkTmp();
     while (!db.get("pause")) {
       if (
         s.phase === "blocked" ||
@@ -306,22 +323,19 @@ export async function drive(db: Store, s: State) {
       )
         break;
       const task = s.epic.tasks[s.index];
-      if (s.phase !== "merging") unchanged(s);
-      checkTmp();
+      if (s.phase !== "merging" || s.config.git.mode === "local") snapshot(s);
       console.log(s.epic.id, task?.id ?? "-", s.phase);
       switch (s.phase) {
         case "work": {
-          clean();
           const key = "base:" + s.epic.id + ":" + task.id;
           if (!db.get(key)) db.put(key, s.head);
           const msg = await agent(db, s, "work", context(s, task));
-          unchanged(s);
+          const { paths } = snapshot(s, true);
           checkTmp();
           ensure(
             msg.split(/\r?\n/)[0] === "DONE",
             "Работа остановлена. " + msg,
           );
-          const paths = changed();
           const risk = inspect(paths, task, s.config);
           s.risky ||= risk;
           git("--literal-pathspecs", "add", "--", ...paths);
@@ -340,8 +354,12 @@ export async function drive(db: Store, s: State) {
             "-m",
             s.epic.id + " " + task.id + " " + task.goal.slice(0, 110),
           );
-          s.head = head();
-          clean();
+          const committed = snapshot();
+          ensure(
+            committed.branch === s.branch,
+            "Ветка изменилась во время коммита",
+          );
+          s.head = committed.head;
           s.handoff = msg.slice(0, 1800);
           fs.writeFileSync(
             local("tmp/" + s.lastRun + "/handoff.md"),
@@ -357,7 +375,11 @@ export async function drive(db: Store, s: State) {
           if (failed) fix(s, task.id, failed);
           else if (s.risky) s.phase = "review";
           else if (task.large || s.fixes[task.id]) s.phase = "reflect";
-          else advance(s);
+          else {
+            advance(s);
+            if (s.index === s.epic.tasks.length)
+              verified = { head: s.head, checks: s.checks };
+          }
           break;
         }
         case "review":
@@ -379,8 +401,7 @@ export async function drive(db: Store, s: State) {
               policy: skill("improve-harness"),
             }),
           );
-          unchanged(s);
-          clean();
+          snapshot(s);
           s.notes.push(
             "reflect " +
               (summary ? s.epic.id : task.id) +
@@ -392,7 +413,8 @@ export async function drive(db: Store, s: State) {
           break;
         }
         case "integrate": {
-          const failure = await verify(s);
+          const failure = await verify(s, verified);
+          verified = undefined;
           if (failure) integrationFix(s, failure);
           else s.phase = "final-review";
           break;
@@ -401,7 +423,6 @@ export async function drive(db: Store, s: State) {
           await review(db, s, undefined);
           break;
         case "publish": {
-          clean();
           if (s.config.git.mode === "github") publish(s);
           await demo(s);
           s.phase = "checkpoint";

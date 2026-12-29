@@ -19,7 +19,6 @@ export function command(bin: string, ...args: string[]) {
   }).trim();
 }
 export const git = (...args: string[]) => command("git", ...args);
-export const head = () => git("rev-parse", "HEAD");
 export const current = () => git("branch", "--show-current");
 export function ensure(ok: unknown, msg: string): asserts ok {
   if (!ok) throw new Error(msg);
@@ -81,6 +80,16 @@ export function init(dry: boolean, idea?: string, nodeReporter = false) {
   const config = json(join(home, "templates/config.json"));
   config.git.base = base;
   add(".rcore/config.json", pretty(config));
+  for (const name of [
+    "rcore.md",
+    "rules/workflow.md",
+    "rules/git.md",
+    "rules/testing.md",
+    "rules/frontend.md",
+    "rules/backend.md",
+  ]) {
+    add("docs/" + name, read(join(home, "templates/docs", name)));
+  }
   if (nodeReporter) {
     add(
       ".rcore/node-reporter.mjs",
@@ -128,8 +137,15 @@ export function init(dry: boolean, idea?: string, nodeReporter = false) {
     fs.mkdirSync(dirname(name), { recursive: true });
     fs.writeFileSync(name, text, { flag: "wx" });
   }
+  scratch("");
   console.log(
-    "Проверьте .rcore/config.json и создайте docs/epics/E01.json. Затем rcore doctor",
+    [
+      "rcore подключён. Памятка проекта — docs/rcore.md.",
+      "Orca: rcore prompt | Set-Clipboard  (PowerShell)",
+      "Другой агент: попросите прочитать docs/rcore.md и выполнить rcore skill start.",
+      "Перед запуском подготовьте docs/epics/E01.json, подключите тесты в .rcore/config.json и выполните rcore doctor E01.",
+      "Работа и публикация автоматически не запускаются.",
+    ].join("\n"),
   );
 }
 
@@ -163,7 +179,19 @@ export function config(): Config {
     Array.isArray(c.checks) && c.checks.some((x) => x.tests === true),
     "Нужна минимум одна обязательная проверка tests:true с отчётом.",
   );
-  for (const x of c.checks) ensure(x.name && cmd(x.cmd), "Ошибка в checks");
+  for (const x of c.checks) {
+    ensure(x.name && cmd(x.cmd), "Ошибка в checks");
+    ensure(
+      x.parallelGroup === undefined ||
+        (typeof x.parallelGroup === "string" && x.parallelGroup.trim()),
+      "Нужна непустая строка parallelGroup",
+    );
+    ensure(
+      x.reuseOnIntegration === undefined ||
+        typeof x.reuseOnIntegration === "boolean",
+      "reuseOnIntegration должен быть true или false",
+    );
+  }
   for (const [prefix, list] of Object.entries({
     ...c.rules,
     ...c.allowedSources,
@@ -237,10 +265,16 @@ export function plan(ids: string[]): Epic[] {
   });
 }
 export function root() {
+  const [top, common] = git(
+    "rev-parse",
+    "--show-toplevel",
+    "--git-common-dir",
+  ).split(/\r?\n/);
   ensure(
-    relative(git("rev-parse", "--show-toplevel"), process.cwd()) === "",
+    common && relative(top, process.cwd()) === "",
     "Запустите в корне Git-проекта",
   );
+  return common;
 }
 export function clean() {
   ensure(
