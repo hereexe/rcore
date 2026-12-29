@@ -20,7 +20,7 @@ const write = (name, body) =>
     typeof body === "string" ? body : JSON.stringify(body, null, 2),
   );
 console.log("Пилот без модели и сети. Тестовый проект:", cwd);
-cli("init");
+cli("init", "--node-reporter");
 run("git", "config", "user.name", "Local Pilot");
 run("git", "config", "user.email", "pilot@example.invalid");
 run("git", "config", "commit.gpgsign", "false");

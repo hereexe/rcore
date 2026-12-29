@@ -51,7 +51,7 @@ export function checkTmp() {
     "Добавьте /tmp/ в .gitignore",
   );
 }
-export function init(dry: boolean, idea?: string) {
+export function init(dry: boolean, idea?: string, nodeReporter = false) {
   let existing = false;
   try {
     const top = git("rev-parse", "--show-toplevel");
@@ -81,10 +81,12 @@ export function init(dry: boolean, idea?: string) {
   const config = json(join(home, "templates/config.json"));
   config.git.base = base;
   add(".rcore/config.json", pretty(config));
-  add(
-    ".rcore/node-reporter.mjs",
-    read(join(home, "templates/node-reporter.mjs")),
-  );
+  if (nodeReporter) {
+    add(
+      ".rcore/node-reporter.mjs",
+      read(join(home, "templates/node-reporter.mjs")),
+    );
+  }
   add(
     "docs/roadmap.md",
     "# Дорожная карта\n\nОпишите проверяемые результаты эпиков и порядок приёмки.\n",

@@ -25,7 +25,7 @@ if (argv[0] === "--cwd") {
 }
 const [verb, ...args] = argv;
 const help = `rcore · Checkpoint CLI
-  init [--dry-run] [--idea FILE]   подготовить проект
+  init [--dry-run] [--idea FILE] [--node-reporter]   подготовить проект
   prompt                           промпт Orca с путём к текущему проекту
   skill NAME                       start | work | handoff | review | reflect | improve-harness | orca
   doctor [E01 ...]                 проверить конфигурацию и карту
@@ -105,15 +105,25 @@ async function main() {
   }
   if (verb === "init") {
     const i = args.indexOf("--idea");
-    ensure(i === -1 || args[i + 1], "Укажите файл идеи");
+    ensure(
+      i === -1 || (args[i + 1] && !args[i + 1].startsWith("--")),
+      "Укажите файл идеи",
+    );
     ensure(
       args.every(
         (v, n) =>
-          v === "--dry-run" || v === "--idea" || (i >= 0 && n === i + 1),
+          v === "--dry-run" ||
+          v === "--node-reporter" ||
+          v === "--idea" ||
+          (i >= 0 && n === i + 1),
       ),
       "Проверьте параметры init",
     );
-    return init(args.includes("--dry-run"), i < 0 ? undefined : args[i + 1]);
+    return init(
+      args.includes("--dry-run"),
+      i < 0 ? undefined : args[i + 1],
+      args.includes("--node-reporter"),
+    );
   }
   root();
   if (verb === "doctor") {

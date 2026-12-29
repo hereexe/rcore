@@ -53,7 +53,7 @@ function project() {
 }
 function ready(mode = "ok") {
   const p = project();
-  p.run("init");
+  p.run("init", "--node-reporter");
   const c = JSON.parse(p.read(".rcore/config.json"));
   c.runner = [process.execPath, "worker.mjs"];
   c.checks = [
@@ -117,6 +117,31 @@ function ready(mode = "ok") {
   p.git("commit", "-m", "baseline");
   return p;
 }
+test("init leaves language choices open and only adds the Node reporter on request", () => {
+  const p = project();
+  p.git("init", "-b", "main");
+  p.write("Cargo.toml", "[workspace]\n");
+  p.run("init");
+  assert.deepEqual(fs.readdirSync(join(p.cwd, ".rcore")), ["config.json"]);
+  const config = JSON.parse(p.read(".rcore/config.json"));
+  assert.deepEqual(config.allowedSources, {});
+  assert.deepEqual(config.checks, []);
+  assert.doesNotThrow(() =>
+    inspect(
+      ["src/main.rs", "src/app.py", "src/Program.cs", "src/main.go"],
+      { paths: ["src/"] },
+      config,
+    ),
+  );
+  assert.equal(p.read("Cargo.toml"), "[workspace]\n");
+  for (const name of ["package.json", "tsconfig.json", "node_modules"])
+    assert.ok(!fs.existsSync(join(p.cwd, name)));
+  p.run("init", "--node-reporter");
+  assert.ok(fs.existsSync(join(p.cwd, ".rcore/node-reporter.mjs")));
+  p.write(".rcore/node-reporter.mjs", "keep");
+  p.run("init");
+  assert.equal(p.read(".rcore/node-reporter.mjs"), "keep");
+});
 test("dry-run and existing files", () => {
   const p = project();
   p.write("AGENTS.md", "keep");
