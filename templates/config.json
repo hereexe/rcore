@@ -1,0 +1,14 @@
+{
+  "runner": "codex",
+  "git": { "mode": "local", "base": "main", "prefix": "epic/" },
+  "limits": {
+    "sessions": 32,
+    "minutes": 180,
+    "tokens": 2000000,
+    "timeoutSeconds": 1200
+  },
+  "checks": [],
+  "allowedSources": {},
+  "rules": {},
+  "demo": null
+}
