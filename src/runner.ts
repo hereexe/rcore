@@ -108,6 +108,33 @@ export function capacity(s: State) {
   if (ratio >= 0.8) console.error("Использовано ≥80% одного из лимитов эпика.");
   ensure(ratio < 1, "Лимит эпика исчерпан. Проверьте rcore status.");
 }
+const ROLE_MARKERS: Record<"work" | "review" | "reflect", readonly string[]> = {
+  work: ["DONE", "BLOCKED"],
+  review: ["APPROVE", "CHANGES"],
+  reflect: ["NONE"],
+};
+
+export function extractVerdict(
+  text: string,
+  role: "work" | "review" | "reflect",
+): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  const markers = ROLE_MARKERS[role];
+  const lines = trimmed.split(/\r?\n/);
+  const first = lines[0].trim();
+  if (markers.includes(first)) {
+    return [first, ...lines.slice(1)].join("\n").trim();
+  }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const candidate = lines[i].trim();
+    if (markers.includes(candidate)) {
+      return [candidate, ...lines.slice(i + 1)].join("\n").trim();
+    }
+  }
+  return trimmed;
+}
+
 export async function agent(
   db: Store,
   s: State,
@@ -175,5 +202,5 @@ export async function agent(
     code === 0 && result,
     "Исполнитель не вернул результат. Проверьте tmp/" + key,
   );
-  return result.slice(0, 6000);
+  return extractVerdict(result, role).slice(0, 6000);
 }
